@@ -1,10 +1,12 @@
 package com.ufal.smartagro.application.service.technician;
 
 import com.ufal.smartagro.adapters.in.web.dto.technician.TechnicianUpdateDTO;
+import com.ufal.smartagro.application.service.audit.AuditLogService;
 import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.exception.EntityNotFoundException;
 import com.ufal.smartagro.domain.model.Technician;
 import com.ufal.smartagro.domain.model.User;
+import com.ufal.smartagro.domain.model.enums.AuditAction;
 import com.ufal.smartagro.domain.model.enums.ProfessionalRegistrationType;
 import com.ufal.smartagro.domain.model.enums.Role;
 import com.ufal.smartagro.domain.port.out.TechnicianRepository;
@@ -12,6 +14,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -19,6 +23,7 @@ import java.util.UUID;
 public class UpdateTechnicianUseCase {
 
     private final TechnicianRepository technicianRepository;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public Technician update(UUID id, TechnicianUpdateDTO dto, User loggedUser) {
@@ -61,6 +66,24 @@ public class UpdateTechnicianUseCase {
                 .deletedAt(existing.getDeletedAt())
                 .build();
 
-        return technicianRepository.save(updated);
+        Technician saved = technicianRepository.save(updated);
+
+        Map<String, Object> details = new HashMap<>();
+        if (saved.getRegistrationType() != null) {
+            details.put("registrationType", saved.getRegistrationType().name());
+        }
+        if (saved.getSpecialty() != null) {
+            details.put("specialty", saved.getSpecialty());
+        }
+
+        auditLogService.record(
+                loggedUser,
+                AuditAction.UPDATE,
+                "technicians",
+                saved.getId(),
+                details
+        );
+
+        return saved;
     }
 }

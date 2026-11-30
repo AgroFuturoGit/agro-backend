@@ -28,17 +28,15 @@ public class CorsConfig {
         if (hasWildcard) {
             if (allowCredentials) {
                 log.warn("CORS: uso de wildcard com allowCredentials=true ativado via allowedOriginPatterns.");
-                config.setAllowedOriginPatterns(allowedOrigins);
-            } else {
-                config.setAllowedOrigins(allowedOrigins);
             }
+            config.setAllowedOriginPatterns(allowedOrigins);
         } else {
             config.setAllowedOrigins(allowedOrigins);
         }
 
         config.setAllowedMethods(List.of("GET", "PATCH", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("Content-Disposition"));
+        config.setExposedHeaders(List.of("Content-Disposition", "Retry-After"));
         config.setAllowCredentials(allowCredentials);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

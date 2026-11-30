@@ -1,14 +1,22 @@
 package com.ufal.smartagro.application.service.production;
 
+import com.ufal.smartagro.application.service.audit.AuditLogService;
+import com.ufal.smartagro.domain.exception.AccessDeniedException;
+import com.ufal.smartagro.domain.exception.EntityNotFoundException;
 import com.ufal.smartagro.domain.model.ExecutionAttachment;
 import com.ufal.smartagro.domain.model.ProductionExecution;
 import com.ufal.smartagro.domain.model.User;
+import com.ufal.smartagro.domain.model.enums.AuditAction;
+import com.ufal.smartagro.domain.model.enums.ExecutionStatus;
+import com.ufal.smartagro.domain.model.enums.Role;
 import com.ufal.smartagro.domain.port.out.ExecutionAttachmentRepository;
 import com.ufal.smartagro.domain.port.out.ProductionExecutionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,15 +42,24 @@ public class UploadExecutionAttachmentUseCase {
     private final ExecutionAttachmentRepository attachmentRepository;
     private final ProductionExecutionRepository executionRepository;
     private final ProductionAccessValidator accessValidator;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public AttachmentUploadResult upload(UUID executionId, NewExecutionAttachment incoming, User loggedUser) {
+        if (loggedUser == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
+        }
+
         ProductionExecution execution = executionRepository.findById(executionId)
-                .orElseThrow(() -> new IllegalArgumentException("Apontamento de colheita não encontrado."));
+                .orElseThrow(() -> new EntityNotFoundException("Apontamento de colheita não encontrado."));
 
         accessValidator.validateWriteAccess(
                 execution.getProductionPlan() != null ? execution.getProductionPlan().getFarmer() : null,
                 loggedUser);
+
+        if (execution.getStatus() == ExecutionStatus.VALIDATED && loggedUser.getRole() == Role.FARMER) {
+            throw new AccessDeniedException("Não é permitido anexar comprovações a um apontamento já validado.");
+        }
 
         /*
          * O reenvio da fila offline chega aqui como uma requisição idêntica à
@@ -60,7 +77,7 @@ public class UploadExecutionAttachmentUseCase {
 
         validate(incoming);
 
-        if (attachmentRepository.findAllByExecutionId(executionId).size() >= MAX_ATTACHMENTS_PER_EXECUTION) {
+        if (attachmentRepository.countByExecutionId(executionId) >= MAX_ATTACHMENTS_PER_EXECUTION) {
             throw new IllegalArgumentException(
                     "Este apontamento já tem " + MAX_ATTACHMENTS_PER_EXECUTION + " anexos, que é o máximo permitido.");
         }
@@ -69,14 +86,24 @@ public class UploadExecutionAttachmentUseCase {
                 null,
                 executionId,
                 incoming.clientId(),
-                incoming.filename(),
+                sanitizeFilename(incoming.filename()),
                 incoming.contentType(),
                 incoming.content().length,
                 incoming.content(),
                 null
         );
 
-        return new AttachmentUploadResult(attachmentRepository.save(attachment), true);
+        ExecutionAttachment saved = attachmentRepository.save(attachment);
+
+        Map<String, Object> details = new HashMap<>();
+        details.put("executionId", executionId);
+        details.put("filename", saved.getFilename());
+        details.put("contentType", saved.getContentType());
+        details.put("sizeBytes", saved.getSizeBytes());
+
+        auditLogService.record(loggedUser, AuditAction.CREATE, "execution_attachments", saved.getId(), details);
+
+        return new AttachmentUploadResult(saved, true);
     }
 
     private void validate(NewExecutionAttachment incoming) {
@@ -92,8 +119,40 @@ public class UploadExecutionAttachmentUseCase {
             throw new IllegalArgumentException("Formato não aceito. Envie a imagem como JPEG, PNG ou WebP.");
         }
 
-        if (incoming.filename() == null || incoming.filename().isBlank()) {
-            throw new IllegalArgumentException("O nome do arquivo é obrigatório.");
+        if (!matchesImageSignature(incoming.content(), incoming.contentType())) {
+            throw new IllegalArgumentException(
+                    "O conteúdo do arquivo não corresponde a uma imagem JPEG, PNG ou WebP válida.");
         }
+    }
+
+    private boolean matchesImageSignature(byte[] content, String contentType) {
+        return switch (contentType) {
+            case "image/jpeg" -> content.length >= 3
+                    && (content[0] & 0xFF) == 0xFF
+                    && (content[1] & 0xFF) == 0xD8
+                    && (content[2] & 0xFF) == 0xFF;
+            case "image/png" -> content.length >= 8
+                    && (content[0] & 0xFF) == 0x89
+                    && content[1] == 0x50
+                    && content[2] == 0x4E
+                    && content[3] == 0x47
+                    && content[4] == 0x0D
+                    && content[5] == 0x0A
+                    && content[6] == 0x1A
+                    && content[7] == 0x0A;
+            case "image/webp" -> content.length >= 12
+                    && content[0] == 'R' && content[1] == 'I' && content[2] == 'F' && content[3] == 'F'
+                    && content[8] == 'W' && content[9] == 'E' && content[10] == 'B' && content[11] == 'P';
+            default -> false;
+        };
+    }
+
+    private String sanitizeFilename(String rawFilename) {
+        if (rawFilename == null || rawFilename.isBlank()) {
+            return "anexo";
+        }
+        String baseName = rawFilename.substring(Math.max(rawFilename.lastIndexOf('/'), rawFilename.lastIndexOf('\\')) + 1);
+        String cleaned = baseName.replaceAll("[\\r\\n\\u0000\"\\\\/;]+", "_").trim();
+        return cleaned.isEmpty() ? "anexo" : cleaned;
     }
 }

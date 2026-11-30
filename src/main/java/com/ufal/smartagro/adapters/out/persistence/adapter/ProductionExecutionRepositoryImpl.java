@@ -7,6 +7,8 @@ import com.ufal.smartagro.domain.port.out.ProductionExecutionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,9 +40,24 @@ public class ProductionExecutionRepositoryImpl implements ProductionExecutionRep
     }
 
     @Override
+    public List<ProductionExecution> findAllByProductionPlanIdIn(Collection<UUID> planIds) {
+        if (planIds == null || planIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return jpaRepository.findAllByProductionPlanIdIn(planIds).stream()
+                .map(productionExecutionMapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public Optional<ProductionExecution> findByPlanIdAndClientId(UUID planId, UUID clientId) {
         return jpaRepository.findByProductionPlanIdAndClientId(planId, clientId)
                 .map(productionExecutionMapper::toDomain);
+    }
+
+    @Override
+    public long countByProductionPlanId(UUID planId) {
+        return jpaRepository.countByProductionPlanId(planId);
     }
 
     @Override

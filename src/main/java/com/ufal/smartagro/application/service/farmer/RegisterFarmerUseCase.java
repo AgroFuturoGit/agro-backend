@@ -2,6 +2,7 @@ package com.ufal.smartagro.application.service.farmer;
 
 import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerRegisterDTO;
 import com.ufal.smartagro.adapters.in.web.dto.user.UserRegisterDTO;
+import com.ufal.smartagro.application.service.audit.AuditLogService;
 import com.ufal.smartagro.application.service.user.UserRegisterUseCase;
 import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.exception.CpfAlreadyExistsException;
@@ -9,17 +10,23 @@ import com.ufal.smartagro.domain.exception.EntityNotFoundException;
 import com.ufal.smartagro.domain.model.Community;
 import com.ufal.smartagro.domain.model.Farmer;
 import com.ufal.smartagro.domain.model.Manager;
+import com.ufal.smartagro.domain.model.Technician;
 import com.ufal.smartagro.domain.model.User;
+import com.ufal.smartagro.domain.model.enums.AuditAction;
 import com.ufal.smartagro.domain.model.enums.RegistrationSource;
 import com.ufal.smartagro.domain.model.enums.Role;
 import com.ufal.smartagro.domain.port.out.CommunityRepository;
 import com.ufal.smartagro.domain.port.out.FarmerRepository;
 import com.ufal.smartagro.domain.port.out.ManagerRepository;
+import com.ufal.smartagro.domain.port.out.TechnicalAssistanceRepository;
+import com.ufal.smartagro.domain.port.out.TechnicianRepository;
 import com.ufal.smartagro.domain.util.CpfNormalizer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 @RequiredArgsConstructor
@@ -29,11 +36,14 @@ public class RegisterFarmerUseCase {
     private final FarmerRepository farmerRepository;
     private final CommunityRepository communityRepository;
     private final ManagerRepository managerRepository;
+    private final TechnicianRepository technicianRepository;
+    private final TechnicalAssistanceRepository technicalAssistanceRepository;
     private final UserRegisterUseCase userRegisterUseCase;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public Farmer register(UUID communityId, FarmerRegisterDTO dto, User loggedUser) {
-        if (loggedUser.getRole() != Role.ADMIN && loggedUser.getRole() != Role.MANAGER) {
+        if (loggedUser == null || (loggedUser.getRole() != Role.ADMIN && loggedUser.getRole() != Role.MANAGER && loggedUser.getRole() != Role.TECHNICIAN)) {
             throw new AccessDeniedException();
         }
 
@@ -60,6 +70,20 @@ public class RegisterFarmerUseCase {
             }
         }
 
+        if (loggedUser.getRole() == Role.TECHNICIAN) {
+            if (community == null) {
+                throw new AccessDeniedException("O técnico precisa vincular o agricultor a uma comunidade.");
+            }
+            Technician technician = technicianRepository.findByUserId(loggedUser.getId())
+                    .orElseThrow(() -> new AccessDeniedException("Técnico não encontrado."));
+            boolean hasAssistance = technicalAssistanceRepository
+                    .findActiveByTechnicianAndCommunity(technician.getId(), community.getId())
+                    .isPresent();
+            if (!hasAssistance) {
+                throw new AccessDeniedException("O técnico só pode cadastrar agricultores em comunidades sob sua assistência técnica.");
+            }
+        }
+
         User savedUser = null;
         if (dto.email() != null && !dto.email().isBlank() && dto.password() != null && !dto.password().isBlank()) {
             UserRegisterDTO userDto = new UserRegisterDTO(
@@ -68,9 +92,9 @@ public class RegisterFarmerUseCase {
             savedUser = userRegisterUseCase.createBaseUser(userDto);
         }
 
-        RegistrationSource source = (loggedUser.getRole() == Role.MANAGER)
-                ? RegistrationSource.MANAGER
-                : (loggedUser.getRole() == Role.TECHNICIAN ? RegistrationSource.TECHNICIAN : RegistrationSource.MANAGER);
+        RegistrationSource source = (loggedUser.getRole() == Role.TECHNICIAN)
+                ? RegistrationSource.TECHNICIAN
+                : RegistrationSource.MANAGER;
 
         Farmer farmer = Farmer.builder()
                 .user(savedUser)
@@ -78,15 +102,15 @@ public class RegisterFarmerUseCase {
                 .fullName(dto.fullName())
                 .cpf(normalizedCpf)
                 .dateOfBirth(dto.dateOfBirth())
-                .motherName(dto.motherName())
-                .origin(dto.origin())
-                .educationLevel(dto.educationLevel())
-                .phone(dto.phone())
-                .localName(dto.localName())
-                .street(dto.street())
-                .city(dto.city())
-                .state(dto.state())
-                .ibgeCode(dto.ibgeCode())
+                .motherName(trimToNull(dto.motherName()))
+                .origin(trimToNull(dto.origin()))
+                .educationLevel(trimToNull(dto.educationLevel()))
+                .phone(trimToNull(dto.phone()))
+                .localName(trimToNull(dto.localName()))
+                .street(trimToNull(dto.street()))
+                .city(trimToNull(dto.city()))
+                .state(trimToNull(dto.state()))
+                .ibgeCode(trimToNull(dto.ibgeCode()))
                 .latitude(dto.latitude())
                 .longitude(dto.longitude())
                 .registrationSource(source)
@@ -94,6 +118,31 @@ public class RegisterFarmerUseCase {
                 .isCompliant(true)
                 .build();
 
-        return farmerRepository.save(farmer);
+        Farmer saved = farmerRepository.save(farmer);
+
+        Map<String, Object> details = new HashMap<>();
+        details.put("fullName", saved.getFullName());
+        if (saved.getUser() != null && saved.getUser().getId() != null) {
+            details.put("userId", saved.getUser().getId().toString());
+        }
+        if (community != null && community.getId() != null) {
+            details.put("communityId", community.getId().toString());
+        }
+
+        auditLogService.record(
+                loggedUser,
+                AuditAction.CREATE,
+                "farmers",
+                saved.getId(),
+                details
+        );
+
+        return saved;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

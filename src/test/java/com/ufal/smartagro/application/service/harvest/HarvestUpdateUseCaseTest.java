@@ -1,11 +1,13 @@
 package com.ufal.smartagro.application.service.harvest;
 
+import com.ufal.smartagro.application.service.audit.AuditLogService;
 import com.ufal.smartagro.application.service.production.ProductionVersionGuard;
 import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.exception.ConcurrentUpdateException;
 import com.ufal.smartagro.domain.exception.HarvestAlreadyExistsException;
 import com.ufal.smartagro.domain.model.Harvest;
 import com.ufal.smartagro.domain.model.User;
+import com.ufal.smartagro.domain.model.enums.AuditAction;
 import com.ufal.smartagro.domain.port.out.HarvestRepository;
 import com.ufal.smartagro.testsupport.UserTestFactory;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +26,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,13 +36,16 @@ class HarvestUpdateUseCaseTest {
     @Mock
     private HarvestRepository harvestRepository;
 
+    @Mock
+    private AuditLogService auditLogService;
+
     private HarvestUpdateUseCase useCase;
 
     private static final UUID HARVEST_ID = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
-        useCase = new HarvestUpdateUseCase(harvestRepository, new ProductionVersionGuard());
+        useCase = new HarvestUpdateUseCase(harvestRepository, new ProductionVersionGuard(), auditLogService);
     }
 
     private Harvest existingHarvest() {
@@ -55,7 +61,7 @@ class HarvestUpdateUseCaseTest {
     }
 
     @Test
-    @DisplayName("Atualização bem-sucedida preserva createdAt e atualiza rótulo/datas")
+    @DisplayName("Atualização bem-sucedida preserva createdAt e atualiza rótulo/datas e grava auditoria")
     void givenValidData_whenExecute_thenUpdatesSuccessfully() {
         User admin = UserTestFactory.user().admin().build();
         Harvest existing = existingHarvest();
@@ -79,7 +85,9 @@ class HarvestUpdateUseCaseTest {
 
         ArgumentCaptor<Harvest> captor = ArgumentCaptor.forClass(Harvest.class);
         verify(harvestRepository).save(captor.capture());
+        verify(harvestRepository, never()).findAll();
         assertThat(captor.getValue().getLabel()).isEqualTo("Safra 2025/1 - Revisada");
+        verify(auditLogService).record(eq(admin), eq(AuditAction.UPDATE), eq("harvests"), eq(HARVEST_ID), any());
     }
 
     @Test
@@ -93,6 +101,7 @@ class HarvestUpdateUseCaseTest {
                 .hasMessage("Usuário não tem permissão para atualizar uma safra.");
 
         verify(harvestRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -114,6 +123,7 @@ class HarvestUpdateUseCaseTest {
                 .hasMessage("A data de início não pode ser superior à data de término.");
 
         verify(harvestRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -136,6 +146,32 @@ class HarvestUpdateUseCaseTest {
                 .hasMessageContaining("Já existe uma safra com o rótulo");
 
         verify(harvestRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    @DisplayName("Período sobreposto a outra safra existente lança IllegalArgumentException")
+    void givenOverlappingDates_whenExecute_thenThrowsIllegalArgumentException() {
+        User admin = UserTestFactory.user().admin().build();
+        Harvest existing = existingHarvest();
+        when(harvestRepository.findById(HARVEST_ID)).thenReturn(Optional.of(existing));
+        when(harvestRepository.existsOverlappingExcludingId(
+                LocalDate.of(2025, 2, 1), LocalDate.of(2025, 8, 1), HARVEST_ID)).thenReturn(true);
+
+        Harvest patchData = new Harvest(
+                null,
+                "Safra Nova",
+                LocalDate.of(2025, 2, 1),
+                LocalDate.of(2025, 8, 1)
+        );
+
+        assertThatThrownBy(() -> useCase.execute(HARVEST_ID, patchData, admin))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Já existe uma safra cadastrada com período sobreposto");
+
+        verify(harvestRepository, never()).save(any());
+        verify(harvestRepository, never()).findAll();
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -165,8 +201,29 @@ class HarvestUpdateUseCaseTest {
 
         assertThatThrownBy(() -> useCase.execute(HARVEST_ID, patchData, admin, originalTime))
                 .isInstanceOf(ConcurrentUpdateException.class)
-                .hasMessageContaining("A safra foi alterada por outro usuário");
+                .hasMessageContaining("A safra foi alterada por outro usuário")
+                .satisfies(ex -> assertThat(((ConcurrentUpdateException) ex).getCurrent()).isEqualTo(existing));
 
         verify(harvestRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    @DisplayName("TECHNICIAN não tem permissão para alterar safras")
+    void givenTechnician_whenExecute_thenThrowsAccessDeniedException() {
+        User tech = UserTestFactory.user().technician().build();
+        Harvest patchData = new Harvest(
+                null,
+                "Safra Alterada",
+                LocalDate.of(2025, 1, 1),
+                LocalDate.of(2025, 6, 30)
+        );
+
+        assertThatThrownBy(() -> useCase.execute(HARVEST_ID, patchData, tech))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("Usuário não tem permissão para atualizar uma safra.");
+
+        verify(harvestRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
     }
 }

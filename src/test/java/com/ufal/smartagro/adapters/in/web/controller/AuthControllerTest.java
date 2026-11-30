@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -79,6 +80,26 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.token").value("fake-jwt-token"))
                 .andExpect(jsonPath("$.userResponseDTO.email").value("admin@smartagro.test"))
                 .andExpect(jsonPath("$.userResponseDTO.fullName").value("Admin Teste"));
+    }
+
+    @Test
+    @DisplayName("Given requisição com X-Forwarded-For não confiável When login Then ignora header forjado e usa remoteAddr")
+    void givenLoginWithUntrustedForwardedFor_whenLogin_thenIgnoresRawHeaderAndUsesRemoteAddr() throws Exception {
+        LoginDTO loginDTO = new LoginDTO("user@test.com", "password");
+        User user = UserTestFactory.user().farmer().build();
+        when(loginUseCase.login(any(LoginDTO.class))).thenReturn(new LoginResult("fake-token", user));
+
+        mockMvc.perform(post("/auth/login")
+                        .header("X-Forwarded-For", "203.0.113.195, 70.41.3.18")
+                        .with(request -> {
+                            request.setRemoteAddr("198.51.100.10");
+                            return request;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginDTO)))
+                .andExpect(status().isOk());
+
+        verify(rateLimiter).checkAndIncrement("198.51.100.10");
     }
 
     @Test

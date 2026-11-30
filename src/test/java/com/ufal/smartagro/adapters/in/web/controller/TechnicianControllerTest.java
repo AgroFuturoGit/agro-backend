@@ -10,6 +10,7 @@ import com.ufal.smartagro.application.service.technician.DeleteTechnicianUseCase
 import com.ufal.smartagro.application.service.technician.FindAllTechniciansUseCase;
 import com.ufal.smartagro.application.service.technician.FindTechnicianByIdUseCase;
 import com.ufal.smartagro.application.service.technician.FindTechnicianByUserUseCase;
+import com.ufal.smartagro.application.service.technician.GetAssignedAssistancesUseCase;
 import com.ufal.smartagro.application.service.technician.GetAssignedCommunitiesUseCase;
 import com.ufal.smartagro.application.service.technician.GetAssignedFarmersUseCase;
 import com.ufal.smartagro.application.service.technician.RegisterTechnicianUseCase;
@@ -80,6 +81,8 @@ class TechnicianControllerTest {
     private GetAssignedCommunitiesUseCase getAssignedCommunitiesUseCase;
     @MockitoBean
     private GetAssignedFarmersUseCase getAssignedFarmersUseCase;
+    @MockitoBean
+    private GetAssignedAssistancesUseCase getAssignedAssistancesUseCase;
     @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
 
@@ -370,7 +373,10 @@ class TechnicianControllerTest {
         mockMvc.perform(get("/technicians/{id}", technician.getId())
                         .with(user(userDetails(adminUser))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(technician.getId().toString()));
+                .andExpect(jsonPath("$.id").value(technician.getId().toString()))
+                .andExpect(jsonPath("$.createdBy.id").value(technician.getCreatedBy().getId().toString()))
+                .andExpect(jsonPath("$.createdBy.email").doesNotExist())
+                .andExpect(jsonPath("$.createdBy.cpf").doesNotExist());
     }
 
     @Test
@@ -400,6 +406,101 @@ class TechnicianControllerTest {
         mockMvc.perform(delete("/technicians/{id}", technicianId)
                         .with(user(userDetails(adminUser))))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void registerTechnician_asManager_returnsCreated() throws Exception {
+        User managerUser = UserTestFactory.user().manager().build();
+        Technician technician = UserTestFactory.technicianProfile().build();
+        TechnicianRegisterDTO dto = new TechnicianRegisterDTO(
+                "João Técnico", "joao.tech@smartagro.test", "12345678", UserTestFactory.VALID_CPF,
+                java.time.LocalDate.of(1990, 5, 15), "CRBio-12345", "Agronomia");
+
+        when(userRepository.findById(any())).thenReturn(Optional.of(managerUser));
+        when(registerTechnicianUseCase.register(any(), eq(managerUser))).thenReturn(technician);
+
+        mockMvc.perform(post("/technicians")
+                        .with(user(userDetails(managerUser)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(dto)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(technician.getId().toString()));
+    }
+
+    @Test
+    void updateTechnician_asManager_forbidden() throws Exception {
+        User managerUser = UserTestFactory.user().manager().build();
+        TechnicianUpdateDTO dto = new TechnicianUpdateDTO("CRBio-99999", "Solo");
+
+        mockMvc.perform(put("/technicians/{id}", UUID.randomUUID())
+                        .with(user(userDetails(managerUser)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(dto)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void getMyAssistances_asTechnician_returnsEnrichedAssistances() throws Exception {
+        User techUser = UserTestFactory.user().technician().build();
+        Technician technician = UserTestFactory.technicianProfile().user(techUser).build();
+        var organization = UserTestFactory.organization().name("Cooperativa Vale Verde").build();
+        Community community = UserTestFactory.community().organization(organization).name("Comunidade São José").build();
+        TechnicalAssistance assistance = UserTestFactory.technicalAssistance()
+                .technician(technician)
+                .community(community)
+                .build();
+
+        when(userRepository.findById(any())).thenReturn(Optional.of(techUser));
+        when(getAssignedAssistancesUseCase.getAssignedAssistances(techUser))
+                .thenReturn(List.of(new GetAssignedAssistancesUseCase.AssignedAssistanceItem(assistance, 14L)));
+
+        mockMvc.perform(get("/technicians/me/assistances")
+                        .with(user(userDetails(techUser))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(assistance.getId().toString()))
+                .andExpect(jsonPath("$[0].community.id").value(community.getId().toString()))
+                .andExpect(jsonPath("$[0].community.name").value("Comunidade São José"))
+                .andExpect(jsonPath("$[0].community.organization.name").value("Cooperativa Vale Verde"))
+                .andExpect(jsonPath("$[0].activeFarmersCount").value(14));
+    }
+
+    @Test
+    void getMyAssistances_asManager_forbidden() throws Exception {
+        User managerUser = UserTestFactory.user().manager().build();
+
+        mockMvc.perform(get("/technicians/me/assistances")
+                        .with(user(userDetails(managerUser))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void getTechnicianAssistances_asManager_returnsOk() throws Exception {
+        User managerUser = UserTestFactory.user().manager().build();
+        Technician technician = UserTestFactory.technicianProfile().build();
+        Community community = UserTestFactory.community().name("Comunidade Norte").build();
+        TechnicalAssistance assistance = UserTestFactory.technicalAssistance()
+                .technician(technician)
+                .community(community)
+                .build();
+
+        when(userRepository.findById(any())).thenReturn(Optional.of(managerUser));
+        when(getAssignedAssistancesUseCase.getAssignedAssistances(technician.getId(), managerUser))
+                .thenReturn(List.of(new GetAssignedAssistancesUseCase.AssignedAssistanceItem(assistance, 7L)));
+
+        mockMvc.perform(get("/technicians/{id}/assistances", technician.getId())
+                        .with(user(userDetails(managerUser))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].communityId").value(community.getId().toString()))
+                .andExpect(jsonPath("$[0].activeFarmersCount").value(7));
+    }
+
+    @Test
+    void getTechnicianAssistances_asTechnician_forbidden() throws Exception {
+        User techUser = UserTestFactory.user().technician().build();
+
+        mockMvc.perform(get("/technicians/{id}/assistances", UUID.randomUUID())
+                        .with(user(userDetails(techUser))))
+                .andExpect(status().isForbidden());
     }
 
     private UserDetailsImpl userDetails(User user) {
