@@ -28,10 +28,8 @@ public class CorsConfig {
         if (hasWildcard) {
             if (allowCredentials) {
                 log.warn("CORS: uso de wildcard com allowCredentials=true ativado via allowedOriginPatterns.");
-                config.setAllowedOriginPatterns(allowedOrigins);
-            } else {
-                config.setAllowedOrigins(allowedOrigins);
             }
+            config.setAllowedOriginPatterns(allowedOrigins);
         } else {
             config.setAllowedOrigins(allowedOrigins);
         }

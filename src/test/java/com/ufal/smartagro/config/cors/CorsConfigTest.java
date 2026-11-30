@@ -45,4 +45,21 @@ class CorsConfigTest {
         assertEquals(Boolean.TRUE, config.getAllowCredentials());
         assertEquals(List.of("https://*.smartagro.com"), config.getAllowedOriginPatterns());
     }
+
+    @Test
+    @DisplayName("Deve usar allowedOriginPatterns para subdomínio wildcard (ex.: previews Vercel) mesmo com allowCredentials=false")
+    void shouldConfigurePatternsWhenWildcardPresentWithoutCredentials() {
+        CorsConfig corsConfig = new CorsConfig();
+        ReflectionTestUtils.setField(corsConfig, "allowedOrigins", List.of("https://smartagro.vercel.app", "https://*.vercel.app"));
+        ReflectionTestUtils.setField(corsConfig, "allowCredentials", false);
+
+        CorsConfigurationSource source = corsConfig.corsConfigurationSource();
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/crops");
+        CorsConfiguration config = source.getCorsConfiguration(request);
+
+        assertNotNull(config);
+        assertEquals(Boolean.FALSE, config.getAllowCredentials());
+        assertEquals(List.of("https://smartagro.vercel.app", "https://*.vercel.app"), config.getAllowedOriginPatterns());
+        assertNull(config.getAllowedOrigins());
+    }
 }
