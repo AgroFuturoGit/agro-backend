@@ -103,3 +103,49 @@ gunzip -c backup-AAAAMMDD.sql.gz | docker compose -f docker-compose.prod.yml exe
 docker compose --env-file .env.prod -f docker-compose.prod.yml down       # mantém dados
 docker compose --env-file .env.prod -f docker-compose.prod.yml down -v    # apaga banco (cuidado!)
 ```
+
+---
+
+## Deploy em Nuvem (Vercel + Render + Neon)
+
+Alternativa gratuita sem servidor próprio, mantendo o frontend na **Vercel**, o backend Spring Boot em container **Docker no Render (Free)** e o PostgreSQL 17 no **Neon (Free)**.
+
+### 1. Neon (PostgreSQL 17)
+
+1. Crie um projeto no **Neon** usando PostgreSQL 17 na mesma região do serviço no Render (ex.: `US East (N. Virginia)` ou `US East (Ohio)`).
+2. Copie a connection string **Direct** (atenção: **não** use a URL com `-pooler` no host). O **Flyway** e o `pg_try_advisory_lock` do job `RefreshOrgHarvestSummaryJob` usam locks de sessão incompatíveis com o modo transacional do PgBouncer (`-pooler`).
+3. Converta para o formato JDBC exigido pelo Spring Boot:
+   ```text
+   jdbc:postgresql://<host-direct-do-neon>/<nome-do-banco>?sslmode=require
+   ```
+
+### 2. Render (Web Service → Docker)
+
+1. Crie um **Web Service** conectado ao repositório `agro-backend`.
+2. Em **Language / Runtime**, selecione **Docker** (usa o `Dockerfile` da raiz).
+3. Em **Instance Type**, escolha **Free** (512 MB RAM — o `Dockerfile` já limita o heap com `-XX:MaxRAMPercentage=60`).
+4. Em **Health Check Path**, informe:
+   ```text
+   /actuator/health
+   ```
+   *(A aplicação escuta em `${PORT:8080}` e mantém o Actuator na mesma porta HTTP quando `MANAGEMENT_SERVER_PORT` não é fixado.)*
+5. Cadastre as **Environment Variables** abaixo:
+
+| Variável | Valor recomendado | Observação |
+| :--- | :--- | :--- |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://<host-direct>/<db>?sslmode=require` | Sem `-pooler` |
+| `DB_USER` | usuário do Neon | — |
+| `DB_PASSWORD` | senha do Neon | — |
+| `JWT_SECRET` | chave aleatória (mín. 32 caracteres) | Gerar com `openssl rand -base64 48` |
+| `APP_CORS_ALLOWED_ORIGINS` | `https://seu-app.vercel.app` | Pode incluir `https://*.vercel.app` para previews |
+| `APP_ANALYTICS_REFRESH_INTERVAL_MS` | `1800000` | Intervalo de 30 min para poupar CU-hours do Neon Free |
+| `APP_SEED_ADMIN_ENABLED` | `true` apenas no **1º deploy** | Trocar para `false` após o primeiro login |
+| `APP_SEED_ADMIN_EMAIL` | e-mail do admin inicial | Usado somente no 1º deploy |
+| `APP_SEED_ADMIN_PASSWORD` | senha forte (diferente de `12345678`) | Em `prod`, a senha padrão fraca é bloqueada |
+
+> **Nota sobre o plano Free do Render:** após ~15 minutos sem acesso, o container entra em hibernação; a primeira requisição depois disso leva cerca de 30 a 60 segundos (*cold start* da JVM + Flyway).
+
+### 3. Vercel (Frontend)
+
+1. No projeto `agro-frontend` na **Vercel**, configure a variável de ambiente da URL da API apontando para `https://<seu-servico>.onrender.com`.
+2. Após finalizar o deploy e obter a URL definitiva da Vercel, confirme se ela está listada em `APP_CORS_ALLOWED_ORIGINS` no painel do Render.
