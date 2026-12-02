@@ -3,9 +3,11 @@ package com.ufal.smartagro.adapters.out.persistence.adapter;
 import com.ufal.smartagro.adapters.out.persistence.entity.FarmerEntity;
 import com.ufal.smartagro.adapters.out.persistence.mapper.FarmerMapper;
 import com.ufal.smartagro.adapters.out.persistence.repository.JpaFarmerRepository;
+import com.ufal.smartagro.domain.event.OrgHarvestSummaryDirtyEvent;
 import com.ufal.smartagro.domain.model.Farmer;
 import com.ufal.smartagro.domain.port.out.FarmerRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -21,11 +23,13 @@ public class FarmerRepositoryImpl implements FarmerRepository {
 
     private final JpaFarmerRepository jpaRepository;
     private final FarmerMapper mapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public Farmer save(Farmer farmer) {
         FarmerEntity entity = mapper.toEntity(farmer);
         FarmerEntity savedEntity = jpaRepository.save(entity);
+        publishDirtyEvent();
         return mapper.toDomain(savedEntity);
     }
 
@@ -64,6 +68,11 @@ public class FarmerRepositoryImpl implements FarmerRepository {
     }
 
     @Override
+    public long countByCommunityId(UUID communityId) {
+        return jpaRepository.countByCommunityId(communityId);
+    }
+
+    @Override
     public List<Farmer> findAllByOrganizationId(UUID organizationId) {
         return jpaRepository.findAllByOrganizationId(organizationId).stream()
                 .map(mapper::toDomain)
@@ -83,5 +92,12 @@ public class FarmerRepositoryImpl implements FarmerRepository {
     @Override
     public void delete(UUID id) {
         jpaRepository.softDeleteById(id);
+        publishDirtyEvent();
+    }
+
+    private void publishDirtyEvent() {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new OrgHarvestSummaryDirtyEvent("farmers"));
+        }
     }
 }

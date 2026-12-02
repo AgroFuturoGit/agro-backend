@@ -1,6 +1,7 @@
 package com.ufal.smartagro.application.service.production.occurrence;
 
 import com.ufal.smartagro.adapters.in.web.dto.production.occurrence.FieldOccurrenceRegisterDTO;
+import com.ufal.smartagro.application.service.audit.AuditLogService;
 import com.ufal.smartagro.application.service.production.ProductionAccessValidator;
 import com.ufal.smartagro.domain.model.Farmer;
 import com.ufal.smartagro.domain.model.FieldOccurrence;
@@ -37,12 +38,14 @@ class RegisterFieldOccurrenceUseCaseTest {
 
     @Mock
     private ProductionAccessValidator accessValidator;
+    @Mock
+    private AuditLogService auditLogService;
 
     private RegisterFieldOccurrenceUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new RegisterFieldOccurrenceUseCase(fieldOccurrenceRepository, productionExecutionRepository, accessValidator);
+        useCase = new RegisterFieldOccurrenceUseCase(fieldOccurrenceRepository, productionExecutionRepository, accessValidator, auditLogService);
     }
 
     @Test
@@ -147,5 +150,48 @@ class RegisterFieldOccurrenceUseCaseTest {
         assertThat(result).isNotNull();
         assertThat(result.getClientId()).isEqualTo(clientId);
         verify(fieldOccurrenceRepository).save(any(FieldOccurrence.class));
+    }
+
+    @Test
+    @DisplayName("Quando apontamento já validado e usuário é FARMER, lança AccessDeniedException (403)")
+    void givenValidatedExecutionAndFarmer_thenThrowsAccessDeniedException() {
+        UUID executionId = UUID.randomUUID();
+        User farmerUser = UserTestFactory.user().farmer().build();
+        Farmer farmer = UserTestFactory.farmerProfile().user(farmerUser).build();
+        ProductionPlan plan = org.mockito.Mockito.mock(ProductionPlan.class);
+        org.mockito.Mockito.when(plan.getFarmer()).thenReturn(farmer);
+
+        ProductionExecution execution = ProductionExecution.builder()
+                .id(executionId)
+                .productionPlan(plan)
+                .status(com.ufal.smartagro.domain.model.enums.ExecutionStatus.VALIDATED)
+                .build();
+
+        org.mockito.Mockito.when(productionExecutionRepository.findById(executionId)).thenReturn(java.util.Optional.of(execution));
+
+        FieldOccurrenceRegisterDTO dto = new FieldOccurrenceRegisterDTO(null, com.ufal.smartagro.domain.model.enums.OccurrenceType.PEST, "Praga", null, null);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> useCase.register(executionId, dto, farmerUser))
+                .isInstanceOf(com.ufal.smartagro.domain.exception.AccessDeniedException.class)
+                .hasMessageContaining("já validado");
+    }
+
+    @Test
+    @DisplayName("Recusa evidenceUrl com esquema não-HTTP (ex: javascript:, data:, file:)")
+    void givenUnsafeEvidenceUrlScheme_whenRegister_thenThrowsIllegalArgumentException() {
+        User admin = UserTestFactory.user().admin().build();
+        UUID executionId = UUID.randomUUID();
+        ProductionExecution execution = ProductionExecution.builder().id(executionId).build();
+        when(productionExecutionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+
+        for (String unsafeUrl : java.util.List.of("javascript:alert(1)", "data:text/html,<script>", "file:///etc/passwd")) {
+            FieldOccurrenceRegisterDTO dto = new FieldOccurrenceRegisterDTO(
+                    OccurrenceType.PEST, "Praga", null, unsafeUrl
+            );
+            assertThatThrownBy(() -> useCase.register(executionId, dto, admin))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("http:// ou https://");
+        }
+        verify(fieldOccurrenceRepository, never()).save(any());
     }
 }

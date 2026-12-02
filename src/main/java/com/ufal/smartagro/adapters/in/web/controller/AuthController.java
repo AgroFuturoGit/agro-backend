@@ -7,6 +7,7 @@ import com.ufal.smartagro.adapters.in.web.mapper.Mapper;
 import com.ufal.smartagro.application.service.auth.LoginUseCase;
 import com.ufal.smartagro.config.security.details.UserDetailsImpl;
 import com.ufal.smartagro.config.security.ratelimit.LoginRateLimiter;
+import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -22,8 +23,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Locale;
 
 @Tag(name = "Autenticação", description = "Endpoints de login e dados do usuário autenticado")
 @RequiredArgsConstructor
@@ -43,8 +42,8 @@ public class AuthController {
     })
     @PostMapping("/login")
     public ResponseEntity<LoginResponseDTO> login(@Valid @RequestBody LoginDTO loginDTO, HttpServletRequest request) {
-        String clientKey = resolveClientKey(request, loginDTO.email());
-        rateLimiter.checkAndIncrement(clientKey);
+        String clientIp = resolveClientIp(request);
+        rateLimiter.checkAndIncrement(clientIp);
 
         var loginResult = loginUseCase.login(loginDTO);
         return ResponseEntity.ok(Mapper.toLoginResponseDTO(loginResult.token(), loginResult.user()));
@@ -62,17 +61,15 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<UserResponseDTO> me(
             @AuthenticationPrincipal UserDetailsImpl userDetails) {
+        if (userDetails == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
+        }
         return ResponseEntity.ok(Mapper.toUserResponseDTO(userDetails.getUser()));
     }
 
-    private String resolveClientKey(HttpServletRequest request, String email) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isBlank()) {
-            ip = ip.split(",")[0].trim();
-        } else {
-            ip = request.getRemoteAddr();
-        }
-        String normalizedEmail = email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
-        return (ip != null ? ip : "unknown") + ":" + normalizedEmail;
+    private String resolveClientIp(HttpServletRequest request) {
+        // server.forward-headers-strategy=framework já resolve cabeçalhos de proxy confiáveis em remoteAddr.
+        String remoteAddr = request.getRemoteAddr();
+        return (remoteAddr != null && !remoteAddr.isBlank()) ? remoteAddr : "unknown";
     }
 }

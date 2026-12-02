@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,9 @@ public interface JpaProductionPlanRepository extends JpaRepository<ProductionPla
     List<ProductionPlanEntity> findAllByFarmerId(UUID farmerId);
 
     @EntityGraph(attributePaths = {"farmer", "crop", "harvest"})
+    List<ProductionPlanEntity> findAllByFarmerIdIn(Collection<UUID> farmerIds);
+
+    @EntityGraph(attributePaths = {"farmer", "crop", "harvest"})
     Optional<ProductionPlanEntity> findByFarmerIdAndClientId(UUID farmerId, UUID clientId);
 
     boolean existsByHarvestId(UUID harvestId);
@@ -34,6 +38,8 @@ public interface JpaProductionPlanRepository extends JpaRepository<ProductionPla
     long countByHarvestId(UUID harvestId);
 
     long countByCropId(UUID cropId);
+
+    long countByFarmerId(UUID farmerId);
 
     @Modifying
     @Query("UPDATE ProductionPlanEntity p SET p.deletedAt = CURRENT_TIMESTAMP WHERE p.id = :id")

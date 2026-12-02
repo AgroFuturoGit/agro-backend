@@ -1,19 +1,19 @@
 package com.ufal.smartagro.adapters.in.web.controller;
 
+import com.ufal.smartagro.adapters.in.web.dto.community.CommunityResponseDTO;
+import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerResponseDTO;
+import com.ufal.smartagro.adapters.in.web.dto.technicalassistance.TechnicalAssistanceRegisterDTO;
+import com.ufal.smartagro.adapters.in.web.dto.technicalassistance.TechnicalAssistanceResponseDTO;
 import com.ufal.smartagro.adapters.in.web.dto.technician.TechnicianRegisterDTO;
 import com.ufal.smartagro.adapters.in.web.dto.technician.TechnicianResponseDTO;
 import com.ufal.smartagro.adapters.in.web.dto.technician.TechnicianUpdateDTO;
 import com.ufal.smartagro.adapters.in.web.mapper.Mapper;
 import com.ufal.smartagro.application.service.technician.*;
-import com.ufal.smartagro.adapters.in.web.dto.technicalassistance.TechnicalAssistanceRegisterDTO;
-import com.ufal.smartagro.adapters.in.web.dto.technicalassistance.TechnicalAssistanceResponseDTO;
-import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerResponseDTO;
-import com.ufal.smartagro.adapters.in.web.dto.community.CommunityResponseDTO;
+import com.ufal.smartagro.config.security.details.UserDetailsImpl;
 import com.ufal.smartagro.domain.model.Community;
 import com.ufal.smartagro.domain.model.Farmer;
-import com.ufal.smartagro.config.security.details.UserDetailsImpl;
-import com.ufal.smartagro.domain.model.Technician;
 import com.ufal.smartagro.domain.model.TechnicalAssistance;
+import com.ufal.smartagro.domain.model.Technician;
 import com.ufal.smartagro.domain.model.User;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -47,6 +47,7 @@ public class TechnicianController {
     private final RemoveCommunityFromTechnicianUseCase removeCommunityFromTechnicianUseCase;
     private final GetAssignedCommunitiesUseCase getAssignedCommunitiesUseCase;
     private final GetAssignedFarmersUseCase getAssignedFarmersUseCase;
+    private final GetAssignedAssistancesUseCase getAssignedAssistancesUseCase;
 
     @Operation(summary = "Cadastrar técnico", description = "Registra um novo técnico agrícola no sistema.", security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
@@ -54,13 +55,13 @@ public class TechnicianController {
             @ApiResponse(responseCode = "400", description = "Dados inválidos"),
             @ApiResponse(responseCode = "403", description = "Não autorizado")
     })
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @PostMapping
     public ResponseEntity<TechnicianResponseDTO> registerTechnician(
             @Valid @RequestBody TechnicianRegisterDTO dto,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
 
         Technician technician = registerTechnicianUseCase.register(dto, loggedUser);
         TechnicianResponseDTO response = Mapper.toTechnicianResponseDTO(technician);
@@ -80,7 +81,7 @@ public class TechnicianController {
     public ResponseEntity<TechnicianResponseDTO> findMyTechnicianData(
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         Technician technician = findTechnicianByUserUseCase.findByUser(loggedUser);
         TechnicianResponseDTO response = Mapper.toTechnicianResponseDTO(technician);
         return ResponseEntity.ok(response);
@@ -96,8 +97,7 @@ public class TechnicianController {
     public ResponseEntity<List<TechnicianResponseDTO>> findAllTechnicians(
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
-
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         List<Technician> technicians = findAllTechniciansUseCase.findAll(loggedUser);
         List<TechnicianResponseDTO> response = technicians.stream()
                 .map(Mapper::toTechnicianResponseDTO)
@@ -117,8 +117,7 @@ public class TechnicianController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
-
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         Technician technician = findTechnicianByIdUseCase.findById(id, loggedUser);
         TechnicianResponseDTO response = Mapper.toTechnicianResponseDTO(technician);
         return ResponseEntity.ok(response);
@@ -131,15 +130,14 @@ public class TechnicianController {
             @ApiResponse(responseCode = "403", description = "Não autorizado"),
             @ApiResponse(responseCode = "404", description = "Técnico não encontrado")
     })
-    @PreAuthorize("hasRole('ADMIN') or hasRole('TECHNICIAN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TECHNICIAN')")
     @PutMapping("/{id}")
     public ResponseEntity<TechnicianResponseDTO> updateTechnician(
             @PathVariable UUID id,
             @Valid @RequestBody TechnicianUpdateDTO dto,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
-
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         Technician technician = updateTechnicianUseCase.update(id, dto, loggedUser);
         TechnicianResponseDTO response = Mapper.toTechnicianResponseDTO(technician);
         return ResponseEntity.ok(response);
@@ -157,8 +155,7 @@ public class TechnicianController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
-
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         deleteTechnicianUseCase.delete(id, loggedUser);
         return ResponseEntity.noContent().build();
     }
@@ -177,8 +174,7 @@ public class TechnicianController {
             @Valid @RequestBody TechnicalAssistanceRegisterDTO dto,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
-
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         TechnicalAssistance assistance = assignCommunityToTechnicianUseCase.assign(technicianId, dto, loggedUser);
         TechnicalAssistanceResponseDTO response = Mapper.toTechnicalAssistanceResponseDTO(assistance);
         URI location = URI.create("/technicians/" + technicianId + "/assistances/" + response.id());
@@ -198,7 +194,7 @@ public class TechnicianController {
             @PathVariable UUID assistanceId,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         TechnicalAssistance assistance = removeCommunityFromTechnicianUseCase.remove(technicianId, assistanceId, loggedUser);
         TechnicalAssistanceResponseDTO response = Mapper.toTechnicalAssistanceResponseDTO(assistance);
         return ResponseEntity.ok(response);
@@ -215,7 +211,7 @@ public class TechnicianController {
     public ResponseEntity<List<CommunityResponseDTO>> getMyCommunities(
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         List<Community> communities = getAssignedCommunitiesUseCase.getAssignedCommunities(loggedUser);
         List<CommunityResponseDTO> response = communities.stream()
                 .map(Mapper::toCommunityResponseDTO)
@@ -235,10 +231,47 @@ public class TechnicianController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         List<Community> communities = getAssignedCommunitiesUseCase.getAssignedCommunities(id, loggedUser);
         List<CommunityResponseDTO> response = communities.stream()
                 .map(Mapper::toCommunityResponseDTO)
+                .toList();
+        return ResponseEntity.ok(response);
+    }
+
+    @Operation(summary = "Listar assistências do técnico logado", description = "Retorna as assistências técnicas ativas do técnico autenticado com comunidade, organização e quantidade de agricultores ativos.", security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Lista retornada com sucesso"),
+            @ApiResponse(responseCode = "401", description = "Não autenticado"),
+            @ApiResponse(responseCode = "403", description = "Não autorizado (requer perfil TECHNICIAN)")
+    })
+    @PreAuthorize("hasRole('TECHNICIAN')")
+    @GetMapping("/me/assistances")
+    public ResponseEntity<List<TechnicalAssistanceResponseDTO>> getMyAssistances(
+            @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
+
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
+        List<TechnicalAssistanceResponseDTO> response = getAssignedAssistancesUseCase.getAssignedAssistances(loggedUser).stream()
+                .map(item -> Mapper.toTechnicalAssistanceResponseDTO(item.assistance(), item.activeFarmersCount()))
+                .toList();
+        return ResponseEntity.ok(response);
+    }
+
+    @Operation(summary = "Listar assistências de determinado técnico", description = "Permite a gestores e administradores visualizar as assistências técnicas ativas de um técnico específico.", security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Lista retornada com sucesso"),
+            @ApiResponse(responseCode = "403", description = "Não autorizado"),
+            @ApiResponse(responseCode = "404", description = "Técnico não encontrado")
+    })
+    @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER')")
+    @GetMapping("/{id}/assistances")
+    public ResponseEntity<List<TechnicalAssistanceResponseDTO>> getTechnicianAssistances(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
+
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
+        List<TechnicalAssistanceResponseDTO> response = getAssignedAssistancesUseCase.getAssignedAssistances(id, loggedUser).stream()
+                .map(item -> Mapper.toTechnicalAssistanceResponseDTO(item.assistance(), item.activeFarmersCount()))
                 .toList();
         return ResponseEntity.ok(response);
     }
@@ -254,7 +287,7 @@ public class TechnicianController {
     public ResponseEntity<List<FarmerResponseDTO>> getMyFarmers(
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         List<Farmer> farmers = getAssignedFarmersUseCase.getAssignedFarmers(loggedUser);
         List<FarmerResponseDTO> response = farmers.stream()
                 .map(Mapper::toFarmerResponseDTO)
@@ -274,11 +307,15 @@ public class TechnicianController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        User loggedUser = loggedUserDetails.toDomainUser();
+        User loggedUser = resolveLoggedUser(loggedUserDetails);
         List<Farmer> farmers = getAssignedFarmersUseCase.getAssignedFarmers(id, loggedUser);
         List<FarmerResponseDTO> response = farmers.stream()
                 .map(Mapper::toFarmerResponseDTO)
                 .toList();
         return ResponseEntity.ok(response);
+    }
+
+    private User resolveLoggedUser(UserDetailsImpl loggedUserDetails) {
+        return loggedUserDetails != null ? loggedUserDetails.toDomainUser() : null;
     }
 }

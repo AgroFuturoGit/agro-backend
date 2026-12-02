@@ -1,15 +1,21 @@
 package com.ufal.smartagro.application.service.farmer;
 
 import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerUpdateDTO;
+import com.ufal.smartagro.application.service.audit.AuditLogService;
 import com.ufal.smartagro.application.service.production.ProductionAccessValidator;
+import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.exception.EntityNotFoundException;
 import com.ufal.smartagro.domain.model.Farmer;
 import com.ufal.smartagro.domain.model.User;
+import com.ufal.smartagro.domain.model.enums.AuditAction;
+import com.ufal.smartagro.domain.model.enums.Role;
 import com.ufal.smartagro.domain.port.out.FarmerRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -18,19 +24,22 @@ public class UpdateFarmerUseCase {
 
     private final FarmerRepository farmerRepository;
     private final ProductionAccessValidator accessValidator;
-
-    @Transactional
-    public Farmer update(UUID id, FarmerUpdateDTO dto) {
-        return update(id, dto, null);
-    }
+    private final AuditLogService auditLogService;
 
     @Transactional
     public Farmer update(UUID id, FarmerUpdateDTO dto, User loggedUser) {
+        if (loggedUser == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
+        }
+
         Farmer existingFarmer = farmerRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Agricultor não encontrado."));
 
-        if (loggedUser != null) {
-            accessValidator.validateAccess(existingFarmer, loggedUser);
+        accessValidator.validateAccess(existingFarmer, loggedUser);
+        if (loggedUser.getRole() == Role.FARMER
+                && dto.isCompliant() != null
+                && !dto.isCompliant().equals(existingFarmer.getIsCompliant())) {
+            throw new AccessDeniedException("O agricultor não tem permissão para alterar sua situação de conformidade.");
         }
 
         String fullName = existingFarmer.getFullName();
@@ -116,12 +125,28 @@ public class UpdateFarmerUseCase {
                 .longitude(dto.longitude() != null ? dto.longitude() : existingFarmer.getLongitude())
                 .registrationSource(existingFarmer.getRegistrationSource())
                 .createdBy(existingFarmer.getCreatedBy())
-                .isCompliant(dto.isCompliant() != null ? dto.isCompliant() : existingFarmer.getIsCompliant())
+                .isCompliant((loggedUser != null && loggedUser.getRole() == Role.FARMER)
+                        ? existingFarmer.getIsCompliant()
+                        : (dto.isCompliant() != null ? dto.isCompliant() : existingFarmer.getIsCompliant()))
                 .createdAt(existingFarmer.getCreatedAt())
                 .updatedAt(null)
                 .deletedAt(existingFarmer.getDeletedAt())
                 .build();
 
-        return farmerRepository.save(updatedFarmer);
+        Farmer saved = farmerRepository.save(updatedFarmer);
+
+        if (loggedUser != null) {
+            Map<String, Object> details = new HashMap<>();
+            details.put("fullName", saved.getFullName());
+            auditLogService.record(
+                    loggedUser,
+                    AuditAction.UPDATE,
+                    "farmers",
+                    saved.getId(),
+                    details
+            );
+        }
+
+        return saved;
     }
 }

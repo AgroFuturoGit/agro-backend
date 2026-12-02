@@ -3,6 +3,7 @@ package com.ufal.smartagro.adapters.in.web.exception.handler;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.ufal.smartagro.adapters.in.web.exception.dto.ApiError;
 import com.ufal.smartagro.adapters.in.web.exception.dto.ConflictApiError;
+import com.ufal.smartagro.adapters.in.web.mapper.Mapper;
 import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.exception.ConcurrentUpdateException;
 import com.ufal.smartagro.domain.exception.CpfAlreadyExistsException;
@@ -31,6 +32,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
 import java.util.Locale;
@@ -48,6 +51,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError(
                 HttpStatus.NOT_FOUND.value(),
                 ex.getMessage(),
+                httpServletRequest.getRequestURI(),
+                LocalDateTime.now()
+        ));
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiError> handleNoResourceFound(
+            Exception ex, HttpServletRequest httpServletRequest) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError(
+                HttpStatus.NOT_FOUND.value(),
+                "Recurso ou rota não encontrada.",
                 httpServletRequest.getRequestURI(),
                 LocalDateTime.now()
         ));
@@ -136,8 +150,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidStateTransitionException.class)
     public ResponseEntity<ApiError> handleInvalidStateTransition(
             InvalidStateTransitionException ex, HttpServletRequest httpServletRequest){
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ApiError(
-                HttpStatus.BAD_REQUEST.value(),
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError(
+                HttpStatus.CONFLICT.value(),
                 ex.getMessage(),
                 httpServletRequest.getRequestURI(),
                 LocalDateTime.now()
@@ -207,8 +221,22 @@ public class GlobalExceptionHandler {
                 ex.getMessage(),
                 httpServletRequest.getRequestURI(),
                 LocalDateTime.now(),
-                ex.getCurrent()
+                sanitizeConflictCurrent(ex.getCurrent())
         ));
+    }
+
+    private Object sanitizeConflictCurrent(Object current) {
+        return switch (current) {
+            case com.ufal.smartagro.domain.model.ProductionPlan plan -> Mapper.toProductionPlanResponseDTO(plan);
+            case com.ufal.smartagro.domain.model.ProductionExecution exec -> Mapper.toProductionExecutionResponseDTO(exec);
+            case com.ufal.smartagro.domain.model.Crop crop -> Mapper.toCropResponseDTO(crop);
+            case com.ufal.smartagro.domain.model.Harvest harvest -> Mapper.toHarvestResponseDTO(harvest);
+            case com.ufal.smartagro.domain.model.Farmer farmer -> Mapper.toFarmerResponseDTO(farmer);
+            case com.ufal.smartagro.domain.model.Technician technician -> Mapper.toTechnicianResponseDTO(technician);
+            case com.ufal.smartagro.domain.model.Manager manager -> Mapper.toManagerResponseDTO(manager);
+            case com.ufal.smartagro.domain.model.User user -> Mapper.toUserResponseDTO(user);
+            case null, default -> current;
+        };
     }
 
     @ExceptionHandler(RateLimitExceededException.class)

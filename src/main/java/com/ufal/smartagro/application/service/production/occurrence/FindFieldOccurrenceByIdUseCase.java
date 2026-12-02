@@ -1,6 +1,8 @@
 package com.ufal.smartagro.application.service.production.occurrence;
 
 import com.ufal.smartagro.application.service.production.ProductionAccessValidator;
+import com.ufal.smartagro.domain.exception.AccessDeniedException;
+import com.ufal.smartagro.domain.exception.EntityNotFoundException;
 import com.ufal.smartagro.domain.model.FieldOccurrence;
 import com.ufal.smartagro.domain.model.User;
 import com.ufal.smartagro.domain.port.out.FieldOccurrenceRepository;
@@ -19,12 +21,19 @@ public class FindFieldOccurrenceByIdUseCase {
 
     @Transactional(readOnly = true)
     public FieldOccurrence findById(UUID id, User loggedUser) {
-        FieldOccurrence occurrence = fieldOccurrenceRepository.findById(id)
-                .orElseThrow(() -> new com.ufal.smartagro.domain.exception.EntityNotFoundException("Ocorrência de campo não encontrada."));
-
-        if (occurrence.getExecution() != null && occurrence.getExecution().getProductionPlan() != null) {
-            accessValidator.validateAccess(occurrence.getExecution().getProductionPlan().getFarmer(), loggedUser);
+        if (loggedUser == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
         }
+
+        FieldOccurrence occurrence = fieldOccurrenceRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Ocorrência de campo não encontrada."));
+
+        accessValidator.validateAccess(
+                (occurrence.getExecution() != null && occurrence.getExecution().getProductionPlan() != null)
+                        ? occurrence.getExecution().getProductionPlan().getFarmer()
+                        : null,
+                loggedUser
+        );
 
         return occurrence;
     }

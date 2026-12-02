@@ -3,8 +3,13 @@ package com.ufal.smartagro.adapters.in.web.controller;
 import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerResponseDTO;
 import com.ufal.smartagro.adapters.in.web.dto.farmer.FarmerUpdateDTO;
 import com.ufal.smartagro.adapters.in.web.mapper.Mapper;
-import com.ufal.smartagro.application.service.farmer.*;
+import com.ufal.smartagro.application.service.farmer.DeleteFarmerUseCase;
+import com.ufal.smartagro.application.service.farmer.FindAllFarmersUseCase;
+import com.ufal.smartagro.application.service.farmer.FindFarmerByIdUseCase;
+import com.ufal.smartagro.application.service.farmer.FindFarmerByUserUseCase;
+import com.ufal.smartagro.application.service.farmer.UpdateFarmerUseCase;
 import com.ufal.smartagro.config.security.details.UserDetailsImpl;
+import com.ufal.smartagro.domain.exception.AccessDeniedException;
 import com.ufal.smartagro.domain.model.Farmer;
 import com.ufal.smartagro.domain.model.User;
 import io.swagger.v3.oas.annotations.Operation;
@@ -13,14 +18,20 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
-import java.util.UUID;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "Agricultores", description = "Operações e gerenciamento de agricultores familiares")
 @RequiredArgsConstructor
@@ -46,6 +57,10 @@ public class FarmerController {
     public ResponseEntity<FarmerResponseDTO> findMyFarmerData(
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
+        if (loggedUserDetails == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
+        }
+
         Farmer farmer = findFarmerByUserUseCase.findByUserId(loggedUserDetails.getId());
         FarmerResponseDTO response = Mapper.toFarmerResponseDTO(farmer);
         return ResponseEntity.ok(response);
@@ -62,9 +77,7 @@ public class FarmerController {
             @RequestParam(required = false) UUID communityId,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        List<Farmer> farmers = loggedUserDetails != null
-                ? findAllFarmersUseCase.findAll(communityId, resolveLoggedUser(loggedUserDetails))
-                : findAllFarmersUseCase.findAll(communityId);
+        List<Farmer> farmers = findAllFarmersUseCase.findAll(communityId, resolveLoggedUser(loggedUserDetails));
         List<FarmerResponseDTO> response = farmers.stream()
                 .map(Mapper::toFarmerResponseDTO)
                 .toList();
@@ -77,15 +90,13 @@ public class FarmerController {
             @ApiResponse(responseCode = "403", description = "Não autorizado"),
             @ApiResponse(responseCode = "404", description = "Agricultor não encontrado")
     })
-    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'TECHNICIAN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER')")
     @GetMapping("/{id}")
     public ResponseEntity<FarmerResponseDTO> findFarmerById(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        Farmer farmer = loggedUserDetails != null
-                ? findFarmerByIdUseCase.findById(id, resolveLoggedUser(loggedUserDetails))
-                : findFarmerByIdUseCase.findById(id);
+        Farmer farmer = findFarmerByIdUseCase.findById(id, resolveLoggedUser(loggedUserDetails));
         FarmerResponseDTO response = Mapper.toFarmerResponseDTO(farmer);
         return ResponseEntity.ok(response);
     }
@@ -97,16 +108,14 @@ public class FarmerController {
             @ApiResponse(responseCode = "403", description = "Não autorizado"),
             @ApiResponse(responseCode = "404", description = "Agricultor não encontrado")
     })
-    @PreAuthorize("hasRole('MANAGER') or hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER')")
     @PutMapping("/{id}")
     public ResponseEntity<FarmerResponseDTO> updateFarmer(
             @PathVariable UUID id,
             @Valid @RequestBody FarmerUpdateDTO dto,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        Farmer farmer = loggedUserDetails != null
-                ? updateFarmerUseCase.update(id, dto, resolveLoggedUser(loggedUserDetails))
-                : updateFarmerUseCase.update(id, dto);
+        Farmer farmer = updateFarmerUseCase.update(id, dto, resolveLoggedUser(loggedUserDetails));
         FarmerResponseDTO response = Mapper.toFarmerResponseDTO(farmer);
         return ResponseEntity.ok(response);
     }
@@ -123,13 +132,14 @@ public class FarmerController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserDetailsImpl loggedUserDetails) {
 
-        if (loggedUserDetails != null) {
-            deleteFarmerUseCase.delete(id, resolveLoggedUser(loggedUserDetails));
-        } else {
-            deleteFarmerUseCase.delete(id);
-        }
+        deleteFarmerUseCase.delete(id, resolveLoggedUser(loggedUserDetails));
         return ResponseEntity.noContent().build();
     }
 
-    private User resolveLoggedUser(UserDetailsImpl loggedUserDetails) { return loggedUserDetails != null ? loggedUserDetails.toDomainUser() : null; }
+    private User resolveLoggedUser(UserDetailsImpl loggedUserDetails) {
+        if (loggedUserDetails == null) {
+            throw new AccessDeniedException("Usuário não autenticado.");
+        }
+        return loggedUserDetails.toDomainUser();
+    }
 }

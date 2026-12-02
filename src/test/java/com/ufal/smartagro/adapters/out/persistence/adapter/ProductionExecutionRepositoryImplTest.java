@@ -3,6 +3,7 @@ package com.ufal.smartagro.adapters.out.persistence.adapter;
 import com.ufal.smartagro.adapters.out.persistence.entity.ProductionExecutionEntity;
 import com.ufal.smartagro.adapters.out.persistence.mapper.ProductionExecutionMapper;
 import com.ufal.smartagro.adapters.out.persistence.repository.JpaProductionExecutionRepository;
+import com.ufal.smartagro.domain.event.OrgHarvestSummaryDirtyEvent;
 import com.ufal.smartagro.domain.model.ProductionExecution;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +29,9 @@ class ProductionExecutionRepositoryImplTest {
 
     @Mock
     private ProductionExecutionMapper productionExecutionMapper;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private ProductionExecutionRepositoryImpl repository;
@@ -60,6 +65,7 @@ class ProductionExecutionRepositoryImplTest {
         verify(productionExecutionMapper).toEntity(domain);
         verify(jpaRepository).save(entity);
         verify(productionExecutionMapper).toDomain(entity);
+        verify(eventPublisher).publishEvent(new OrgHarvestSummaryDirtyEvent("production_executions"));
     }
 
     @Test
@@ -100,10 +106,11 @@ class ProductionExecutionRepositoryImplTest {
     }
 
     @Test
-    @DisplayName("delete: deve invocar softDeleteById no repositório jpa")
+    @DisplayName("delete: deve invocar softDeleteById no repositório jpa e publicar evento")
     void delete_deveInvocarSoftDelete() {
         repository.delete(executionId);
 
         verify(jpaRepository).softDeleteById(executionId);
+        verify(eventPublisher).publishEvent(new OrgHarvestSummaryDirtyEvent("production_executions"));
     }
 }
