@@ -138,7 +138,8 @@ Alternativa gratuita sem servidor próprio, mantendo o frontend na **Vercel**, o
 | `DB_PASSWORD` | senha do Neon | — |
 | `JWT_SECRET` | chave aleatória (mín. 32 caracteres) | Gerar com `openssl rand -base64 48` |
 | `APP_CORS_ALLOWED_ORIGINS` | `https://seu-app.vercel.app` | Pode incluir `https://*.vercel.app` para previews |
-| `APP_ANALYTICS_REFRESH_INTERVAL_MS` | `1800000` | Intervalo de 30 min para poupar CU-hours do Neon Free |
+| `APP_ANALYTICS_REFRESH_ENABLED` | `false` *(opcional)* | A view `mv_org_harvest_summary` já atualiza sob demanda (~2s após alterações); desligar o timer periódico permite ao Neon hibernar sem uso |
+| `APP_ANALYTICS_REFRESH_INTERVAL_MS` | `1800000` | Caso mantenha o timer periódico ativo como *fallback* (30 min) |
 | `APP_SEED_ADMIN_ENABLED` | `true` apenas no **1º deploy** | Trocar para `false` após o primeiro login |
 | `APP_SEED_ADMIN_EMAIL` | e-mail do admin inicial | Usado somente no 1º deploy |
 | `APP_SEED_ADMIN_PASSWORD` | senha forte (diferente de `12345678`) | Em `prod`, a senha padrão fraca é bloqueada |

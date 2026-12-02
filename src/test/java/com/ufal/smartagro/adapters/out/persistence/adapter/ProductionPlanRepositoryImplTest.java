@@ -8,6 +8,7 @@ import com.ufal.smartagro.adapters.out.persistence.projection.ManagementOrgHarve
 import com.ufal.smartagro.adapters.out.persistence.projection.TechnicianAssistedFarmerProjection;
 import com.ufal.smartagro.adapters.out.persistence.projection.TechnicianPlanSummaryProjection;
 import com.ufal.smartagro.adapters.out.persistence.repository.JpaProductionPlanRepository;
+import com.ufal.smartagro.domain.event.OrgHarvestSummaryDirtyEvent;
 import com.ufal.smartagro.domain.model.FarmerPlanSummary;
 import com.ufal.smartagro.domain.model.ManagementCommunityCensusRow;
 import com.ufal.smartagro.domain.model.ManagementOrgHarvestSummaryRow;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -41,6 +43,9 @@ class ProductionPlanRepositoryImplTest {
 
     @Mock
     private ProductionPlanMapper mapper;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private ProductionPlanRepositoryImpl repository;
@@ -491,5 +496,20 @@ class ProductionPlanRepositoryImplTest {
         assertThat(row.targetKg()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(row.realizedKg()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(row.lastExecutionDate()).isNull();
+    }
+
+    @Test
+    @DisplayName("save e delete: devem publicar evento OrgHarvestSummaryDirtyEvent('production_plans')")
+    void saveAndDelete_devemPublicarDirtyEvent() {
+        ProductionPlan domainPlan = mock(ProductionPlan.class);
+        ProductionPlanEntity entityPlan = mock(ProductionPlanEntity.class);
+        when(mapper.toEntity(domainPlan)).thenReturn(entityPlan);
+        when(jpaRepository.save(entityPlan)).thenReturn(entityPlan);
+        when(mapper.toDomain(entityPlan)).thenReturn(domainPlan);
+
+        repository.save(domainPlan);
+        repository.delete(planId);
+
+        verify(eventPublisher, times(2)).publishEvent(new OrgHarvestSummaryDirtyEvent("production_plans"));
     }
 }
