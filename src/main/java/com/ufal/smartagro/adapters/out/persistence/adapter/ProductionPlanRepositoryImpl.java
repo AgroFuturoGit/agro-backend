@@ -7,6 +7,7 @@ import com.ufal.smartagro.adapters.out.persistence.projection.ManagementOrgHarve
 import com.ufal.smartagro.adapters.out.persistence.projection.TechnicianAssistedFarmerProjection;
 import com.ufal.smartagro.adapters.out.persistence.projection.TechnicianPlanSummaryProjection;
 import com.ufal.smartagro.adapters.out.persistence.repository.JpaProductionPlanRepository;
+import com.ufal.smartagro.domain.event.OrgHarvestSummaryDirtyEvent;
 import com.ufal.smartagro.domain.model.FarmerPlanSummary;
 import com.ufal.smartagro.domain.model.ManagementCommunityCensusRow;
 import com.ufal.smartagro.domain.model.ManagementOrgHarvestSummaryRow;
@@ -17,6 +18,7 @@ import com.ufal.smartagro.domain.model.enums.HarvestType;
 import com.ufal.smartagro.domain.model.enums.PlanStatus;
 import com.ufal.smartagro.domain.port.out.ProductionPlanRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
@@ -32,12 +34,14 @@ public class ProductionPlanRepositoryImpl implements ProductionPlanRepository {
 
     private final JpaProductionPlanRepository jpaRepository;
     private final ProductionPlanMapper productionPlanMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public ProductionPlan save(ProductionPlan productionPlan) {
         var entity = productionPlanMapper.toEntity(productionPlan);
         var savedEntity = jpaRepository.save(entity);
         jpaRepository.flush();
+        publishDirtyEvent();
         return productionPlanMapper.toDomain(savedEntity);
     }
 
@@ -71,6 +75,13 @@ public class ProductionPlanRepositoryImpl implements ProductionPlanRepository {
     @Override
     public void delete(UUID id) {
         jpaRepository.softDeleteById(id);
+        publishDirtyEvent();
+    }
+
+    private void publishDirtyEvent() {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new OrgHarvestSummaryDirtyEvent("production_plans"));
+        }
     }
 
     @Override
